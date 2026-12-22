@@ -187,8 +187,10 @@ def sync_favorites(config):
         logger.warning("收藏夹同步：没有可匹配的收藏夹")
         return []
 
-    count_a = {str(f.get('id')): int(f.get('count') or 0) for f in fa}
-    count_b = {str(f.get('id')): int(f.get('count') or 0) for f in fb}
+    def _folder_count(f):
+        return int(f.get('media_count') if f.get('media_count') is not None else (f.get('count') or 0))
+    count_a = {str(f.get('id')): _folder_count(f) for f in fa}
+    count_b = {str(f.get('id')): _folder_count(f) for f in fb}
     force_all = (config.get('FAV_SYNC_FORCE_ALL') or '') == '1'
 
     notes = []
