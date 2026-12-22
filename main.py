@@ -191,19 +191,24 @@ def sync_favorites(config):
         return int(f.get('media_count') if f.get('media_count') is not None else (f.get('count') or 0))
     count_a = {str(f.get('id')): _folder_count(f) for f in fa}
     count_b = {str(f.get('id')): _folder_count(f) for f in fb}
-    force_all = (config.get('FAV_SYNC_FORCE_ALL') or '') == '1'
+    max_pages = int(config.get('FAV_SYNC_MAX_PAGES') or 1)
+    max_adds = int(config.get('FAV_SYNC_MAX_ADDS') or 10)
+    add_delay = float(config.get('FAV_SYNC_ADD_DELAY') or 2.0)
 
     notes = []
+    total_adds = 0
     for id_a, id_b, title in pairs:
         ca = count_a.get(id_a)
         cb = count_b.get(id_b)
-        if not force_all and ca is not None and cb is not None and ca == cb:
+        if ca is not None and cb is not None and ca == cb:
             logger.info(f"[收藏夹同步] {title}: 两边数量一致({ca})，跳过")
             continue
-        items_a = a.get_fav_items(id_a)
-        items_b = b.get_fav_items(id_b)
-        if not items_a and not items_b:
-            logger.warning(f"[收藏夹同步] {title}: 读取为空，跳过")
+        items_a = a.get_fav_items(id_a, max_pages=max_pages)
+        time.sleep(0.6)
+        items_b = b.get_fav_items(id_b, max_pages=max_pages)
+        time.sleep(0.6)
+        if not items_a or not items_b:
+            logger.warning(f"[收藏夹同步] {title}: 读取失败或为空（可能被风控），下次再试")
             continue
         set_a = {it['bvid'] for it in items_a}
         set_b = {it['bvid'] for it in items_b}
@@ -211,22 +216,45 @@ def sync_favorites(config):
         to_a = [it for it in items_b if it['bvid'] not in set_a]
         n_ab = 0
         n_ba = 0
+        banned = False
         for it in to_b:
+            if total_adds >= max_adds:
+                break
             ok, msg = b.add_fav(it.get('id'), id_b)
-            if ok:
+            if ok or '已经收藏' in str(msg) or '已收藏' in str(msg):
                 n_ab += 1
+                total_adds += 1
             else:
                 logger.warning(f"[收藏夹同步] {title}: 小号→大号 添加 {it.get('bvid')} 失败: {msg}")
-        for it in to_a:
-            ok, msg = a.add_fav(it.get('id'), id_a)
-            if ok:
-                n_ba += 1
-            else:
-                logger.warning(f"[收藏夹同步] {title}: 大号→小号 添加 {it.get('bvid')} 失败: {msg}")
+                if 'banned' in str(msg).lower() or '拦截' in str(msg) or '412' in str(msg):
+                    banned = True
+                    break
+            time.sleep(add_delay)
+        if not banned:
+            for it in to_a:
+                if total_adds >= max_adds:
+                    break
+                ok, msg = a.add_fav(it.get('id'), id_a)
+                if ok or '已经收藏' in str(msg) or '已收藏' in str(msg):
+                    n_ba += 1
+                    total_adds += 1
+                else:
+                    logger.warning(f"[收藏夹同步] {title}: 大号→小号 添加 {it.get('bvid')} 失败: {msg}")
+                    if 'banned' in str(msg).lower() or '拦截' in str(msg) or '412' in str(msg):
+                        banned = True
+                        break
+                time.sleep(add_delay)
         line = f"[收藏夹同步] {title}: 小号→大号 {n_ab}/{len(to_b)} 个，大号→小号 {n_ba}/{len(to_a)} 个"
         logger.info(line)
-        notes.append(line)
-        time.sleep(0.3)
+        if n_ab or n_ba:
+            notes.append(line)
+        if banned:
+            logger.warning("[收藏夹同步] 触发 B 站风控，本次停止同步，之后自动再试")
+            notes.append("[收藏夹同步] 触发 B 站风控，本次停止同步")
+            break
+        if total_adds >= max_adds:
+            logger.info(f"[收藏夹同步] 本次已添加 {total_adds} 个，达到单次上限，剩余留到下次")
+            break
     return notes
 
 
@@ -245,7 +273,10 @@ def main():
         "COIN_REGION_RID": os.environ.get('COIN_REGION_RID') or '0',
         "BILIBILI_COOKIE_2": os.environ.get('BILIBILI_COOKIE_2') or '',
         "FAV_SYNC_PAIRS": os.environ.get('FAV_SYNC_PAIRS') or '',
-        "FAV_SYNC_FORCE_ALL": os.environ.get('FAV_SYNC_FORCE_ALL') or ''
+        "FAV_SYNC_FORCE_ALL": os.environ.get('FAV_SYNC_FORCE_ALL') or '',
+        "FAV_SYNC_MAX_PAGES": os.environ.get('FAV_SYNC_MAX_PAGES') or '',
+        "FAV_SYNC_MAX_ADDS": os.environ.get('FAV_SYNC_MAX_ADDS') or '',
+        "FAV_SYNC_ADD_DELAY": os.environ.get('FAV_SYNC_ADD_DELAY') or ''
     }
     # ============================================================
     
