@@ -111,6 +111,22 @@ class BilibiliTask:
             logger.error(f"请求热门视频API异常: {e}")
             return []
 
+    def get_today_coin_exp(self):
+        """今日投币已获得的经验（每投 1 枚 +10，上限 50）；取不到返回 None。"""
+        url = 'https://api.bilibili.com/x/web-interface/coin/today/exp'
+        try:
+            res = requests.get(url, headers=self.headers)
+            res.raise_for_status()
+            data = res.json()
+            if data.get('code') == 0:
+                value = data.get('data')
+                if isinstance(value, dict):
+                    return int(value.get('exp', 0) or 0)
+                return int(value or 0)
+            return None
+        except Exception:
+            return None
+
     def check_video_coin_status(self, bvid):
         url = f'https://api.bilibili.com/x/web-interface/archive/coins?bvid={bvid}'
         try:
