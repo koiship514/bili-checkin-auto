@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from loguru import logger
 from bilibili import BilibiliTask
@@ -149,6 +150,84 @@ def run_all_tasks_for_account(bili, config):
 
     return tasks_result, user_info
 
+def sync_favorites(config):
+    """大号/小号同名收藏夹视频同步（只添加、不删除）。"""
+    cookie_2 = (config.get('BILIBILI_COOKIE_2') or '').strip()
+    if not cookie_2:
+        return []
+    cookie_a = ((config.get('BILIBILI_COOKIE') or '').split('###')[0]).strip()
+    if not cookie_a:
+        return []
+    a = BilibiliTask(cookie_a)
+    b = BilibiliTask(cookie_2)
+
+    pairs = []
+    explicit = (config.get('FAV_SYNC_PAIRS') or '').strip()
+    if explicit:
+        for part in explicit.split(';'):
+            if ':' in part:
+                x, y = part.split(':', 1)
+                if x.strip() and y.strip():
+                    pairs.append((x.strip(), y.strip(), '（手动配对）'))
+    fa = a.get_fav_folders()
+    fb = b.get_fav_folders()
+    if not fa or not fb:
+        logger.warning("收藏夹同步：无法读取收藏夹列表，跳过同步")
+        return []
+    if not pairs:
+        by_title = {}
+        for f in fa:
+            by_title[str(f.get('title') or '')] = f
+        for f in fb:
+            t = str(f.get('title') or '')
+            m = by_title.get(t)
+            if m:
+                pairs.append((str(m.get('id')), str(f.get('id')), t))
+    if not pairs:
+        logger.warning("收藏夹同步：没有可匹配的收藏夹")
+        return []
+
+    count_a = {str(f.get('id')): int(f.get('count') or 0) for f in fa}
+    count_b = {str(f.get('id')): int(f.get('count') or 0) for f in fb}
+    force_all = (config.get('FAV_SYNC_FORCE_ALL') or '') == '1'
+
+    notes = []
+    for id_a, id_b, title in pairs:
+        ca = count_a.get(id_a)
+        cb = count_b.get(id_b)
+        if not force_all and ca is not None and cb is not None and ca == cb:
+            logger.info(f"[收藏夹同步] {title}: 两边数量一致({ca})，跳过")
+            continue
+        items_a = a.get_fav_items(id_a)
+        items_b = b.get_fav_items(id_b)
+        if not items_a and not items_b:
+            logger.warning(f"[收藏夹同步] {title}: 读取为空，跳过")
+            continue
+        set_a = {it['bvid'] for it in items_a}
+        set_b = {it['bvid'] for it in items_b}
+        to_b = [it for it in items_a if it['bvid'] not in set_b]
+        to_a = [it for it in items_b if it['bvid'] not in set_a]
+        n_ab = 0
+        n_ba = 0
+        for it in to_b:
+            ok, msg = b.add_fav(it.get('id'), id_b)
+            if ok:
+                n_ab += 1
+            else:
+                logger.warning(f"[收藏夹同步] {title}: 小号→大号 添加 {it.get('bvid')} 失败: {msg}")
+        for it in to_a:
+            ok, msg = a.add_fav(it.get('id'), id_a)
+            if ok:
+                n_ba += 1
+            else:
+                logger.warning(f"[收藏夹同步] {title}: 大号→小号 添加 {it.get('bvid')} 失败: {msg}")
+        line = f"[收藏夹同步] {title}: 小号→大号 {n_ab}/{len(to_b)} 个，大号→小号 {n_ba}/{len(to_a)} 个"
+        logger.info(line)
+        notes.append(line)
+        time.sleep(0.3)
+    return notes
+
+
 def main():
     # ==================== 【核心修改点在这里】 ====================
     # 我们先用 .get() 获取值，如果值是空字符串，就用 or 操作符来选择默认值。
@@ -161,7 +240,10 @@ def main():
         "COIN_SELECT_LIKE": os.environ.get('COIN_SELECT_LIKE') or '1',
         "COIN_VIDEO_SOURCE": os.environ.get('COIN_VIDEO_SOURCE') or 'dynamic',
         "COIN_FAV_MEDIA_ID": os.environ.get('COIN_FAV_MEDIA_ID') or '',
-        "COIN_REGION_RID": os.environ.get('COIN_REGION_RID') or '0'
+        "COIN_REGION_RID": os.environ.get('COIN_REGION_RID') or '0',
+        "BILIBILI_COOKIE_2": os.environ.get('BILIBILI_COOKIE_2') or '',
+        "FAV_SYNC_PAIRS": os.environ.get('FAV_SYNC_PAIRS') or '',
+        "FAV_SYNC_FORCE_ALL": os.environ.get('FAV_SYNC_FORCE_ALL') or ''
     }
     # ============================================================
     
@@ -224,6 +306,13 @@ def main():
         if account_failed:
             any_failed = True
 
+    # 大小号收藏夹同步（需要环境变量 BILIBILI_COOKIE_2）
+    sync_notes = []
+    try:
+        sync_notes = sync_favorites(config)
+    except Exception as e:
+        logger.error(f"收藏夹同步异常: {e}")
+
     # 收藏夹视频都投过币 / 硬币不足 / 硬币用完了 等提醒：日志 + GitHub Actions 警告 + 推送
     reminders = []
     for res in all_results:
@@ -250,6 +339,8 @@ def main():
         content = format_push_message(all_results)
         if reminders:
             content = "> **⚠️ 提醒**\n> " + "\n> ".join(reminders) + "\n\n" + content
+        if sync_notes:
+            content += "\n\n#### 收藏夹同步\n" + "\n".join("- " + n for n in sync_notes)
         send_to_pushplus(config["PUSH_PLUS_TOKEN"], title, content)
     else:
         logger.info('未配置 PUSH_PLUS_TOKEN，跳过推送。')
