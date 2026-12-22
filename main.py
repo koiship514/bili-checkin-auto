@@ -187,25 +187,15 @@ def sync_favorites(config):
         logger.warning("收藏夹同步：没有可匹配的收藏夹")
         return []
 
-    def _folder_count(f):
-        return int(f.get('media_count') if f.get('media_count') is not None else (f.get('count') or 0))
-    count_a = {str(f.get('id')): _folder_count(f) for f in fa}
-    count_b = {str(f.get('id')): _folder_count(f) for f in fb}
-    max_pages = int(config.get('FAV_SYNC_MAX_PAGES') or 1)
-    max_adds = int(config.get('FAV_SYNC_MAX_ADDS') or 10)
+    max_adds = int(config.get('FAV_SYNC_MAX_ADDS') or 20)
     add_delay = float(config.get('FAV_SYNC_ADD_DELAY') or 2.0)
 
     notes = []
     total_adds = 0
     for id_a, id_b, title in pairs:
-        ca = count_a.get(id_a)
-        cb = count_b.get(id_b)
-        if ca is not None and cb is not None and ca == cb:
-            logger.info(f"[收藏夹同步] {title}: 两边数量一致({ca})，跳过")
-            continue
-        items_a = a.get_fav_items(id_a, max_pages=max_pages)
+        items_a = a.get_fav_items(id_a, ps=15, max_pages=1)
         time.sleep(0.6)
-        items_b = b.get_fav_items(id_b, max_pages=max_pages)
+        items_b = b.get_fav_items(id_b, ps=15, max_pages=1)
         time.sleep(0.6)
         if not items_a or not items_b:
             logger.warning(f"[收藏夹同步] {title}: 读取失败或为空（可能被风控），下次再试")
@@ -214,6 +204,9 @@ def sync_favorites(config):
         set_b = {it['bvid'] for it in items_b}
         to_b = [it for it in items_a if it['bvid'] not in set_b]
         to_a = [it for it in items_b if it['bvid'] not in set_a]
+        if not to_a and not to_b:
+            logger.info(f"[收藏夹同步] {title}: 前15个一致")
+            continue
         n_ab = 0
         n_ba = 0
         banned = False
