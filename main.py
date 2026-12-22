@@ -38,6 +38,14 @@ def execute_coin_task(bili, user_info, config):
     
     coins_to_add = min(coins_to_add, int(coin_balance), 5)
 
+    # 本地补丁：按 B 站“今日投币经验”扣掉已投数量，重复运行/本地+云端都跑时不会多投
+    today_exp = bili.get_today_coin_exp()
+    if today_exp is not None:
+        already = today_exp // 10
+        if already >= coins_to_add:
+            return True, f"今日已投币 {already} 枚，跳过"
+        coins_to_add -= already
+
     source = config.get('COIN_VIDEO_SOURCE') or 'dynamic'
     if source == 'fav':
         media_id = str(config.get('COIN_FAV_MEDIA_ID') or '').strip()
