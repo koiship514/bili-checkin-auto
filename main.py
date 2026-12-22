@@ -51,8 +51,26 @@ def execute_coin_task(bili, user_info, config):
         media_id = str(config.get('COIN_FAV_MEDIA_ID') or '').strip()
         if not media_id:
             return False, "未设置收藏夹（请在设置里选择收藏夹）"
-        video_list = bili.get_fav_videos(media_id)
-        logger.info(f"获取收藏夹 {media_id} 的视频作为投币目标。")
+        video_list = []
+        checked = 0
+        already_coined = 0
+        for pn in (1, 2, 3):
+            page = bili.get_fav_videos(media_id, pn=pn)
+            if not page:
+                break
+            for bvid in page:
+                checked += 1
+                if bili.check_video_coin_status(bvid):
+                    already_coined += 1
+                    continue
+                video_list.append(bvid)
+                if len(video_list) >= coins_to_add:
+                    break
+            if len(video_list) >= coins_to_add:
+                break
+        logger.info(f"收藏夹 {media_id}: 检查 {checked} 个视频，已投过 {already_coined} 个，可用 {len(video_list)} 个。")
+        if not video_list:
+            return False, f"收藏夹里的视频都已投过币了（已检查 {checked} 个），请更换收藏夹或投币来源"
     elif source == 'region':
         rid = str(config.get('COIN_REGION_RID') or '0').strip() or '0'
         video_list = bili.get_ranking_videos(rid)
@@ -198,9 +216,21 @@ def main():
         if account_failed:
             any_failed = True
 
+    # 收藏夹视频都投过币等提醒：日志 + GitHub Actions 警告 + 推送标题
+    reminders = []
+    for res in all_results:
+        for _task_name, (_success, _msg) in (res.get('tasks') or {}).items():
+            if _msg and '都投过币' in _msg and _msg not in reminders:
+                reminders.append(_msg)
+    for _r in reminders:
+        logger.warning("提醒: " + _r)
+        print("::warning title=B站投币提醒::" + _r)
+
     if config["PUSH_PLUS_TOKEN"] and all_results:
         logger.info('准备发送推送通知...')
         title = "Bilibili 任务通知"
+        if reminders:
+            title = "B站提醒：" + reminders[0][:40]
         content = format_push_message(all_results)
         send_to_pushplus(config["PUSH_PLUS_TOKEN"], title, content)
     else:
