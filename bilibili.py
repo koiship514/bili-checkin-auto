@@ -82,8 +82,8 @@ class BilibiliTask:
             logger.error(f"请求收藏夹列表异常: {e}")
             return []
 
-    def get_fav_videos(self, media_id, ps=20):
-        url = f'https://api.bilibili.com/x/v3/fav/resource/list?media_id={media_id}&pn=1&ps={ps}&platform=web'
+    def get_fav_videos(self, media_id, ps=20, pn=1):
+        url = f'https://api.bilibili.com/x/v3/fav/resource/list?media_id={media_id}&pn={pn}&ps={ps}&platform=web'
         try:
             res = requests.get(url, headers=self.headers)
             res.raise_for_status()
