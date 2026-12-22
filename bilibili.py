@@ -97,6 +97,53 @@ class BilibiliTask:
             logger.error(f"请求收藏夹视频异常: {e}")
             return []
 
+    def get_fav_items(self, media_id, ps=20, max_pages=60):
+        """读取收藏夹全部视频（含 aid），返回 [{bvid, id, title}, ...]。"""
+        items = []
+        for pn in range(1, max_pages + 1):
+            url = (f'https://api.bilibili.com/x/v3/fav/resource/list?media_id={media_id}'
+                   f'&pn={pn}&ps={ps}&platform=web&order=mtime')
+            try:
+                res = requests.get(url, headers=self.headers)
+                res.raise_for_status()
+                data = res.json()
+            except Exception as e:
+                logger.error(f"请求收藏夹内容异常: {e}")
+                break
+            if data.get('code') != 0:
+                logger.warning(f"请求收藏夹内容失败: code={data.get('code')} message={data.get('message')}")
+                break
+            page = data.get('data') or {}
+            medias = page.get('medias') or []
+            for m in medias:
+                if m.get('bvid'):
+                    items.append({'bvid': m.get('bvid'), 'id': m.get('id'),
+                                  'title': m.get('title', '')})
+            if not page.get('has_more') or not medias:
+                break
+        return items
+
+    def add_fav(self, rid, media_id):
+        """把视频（aid）收藏到指定收藏夹。"""
+        if not self.csrf:
+            return False, "Bili_jct(csrf) 未找到"
+        url = 'https://api.bilibili.com/x/v3/fav/resource/deal'
+        data = {
+            'rid': str(rid),
+            'type': '2',
+            'add_media_ids': str(media_id),
+            'del_media_ids': '',
+            'csrf': self.csrf,
+        }
+        try:
+            res = requests.post(url, headers=self.headers, data=data)
+            body = res.json()
+            if body.get('code') == 0:
+                return True, "收藏成功"
+            return False, body.get('message', '收藏失败')
+        except Exception as e:
+            return False, str(e)
+
     def get_popular_videos(self):
         url = 'https://api.bilibili.com/x/web-interface/popular?ps=5&pn=1'
         try:
