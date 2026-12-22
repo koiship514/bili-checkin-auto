@@ -37,5 +37,8 @@ jobs:
           COIN_VIDEO_SOURCE: ${{ secrets.COIN_VIDEO_SOURCE }}
           COIN_FAV_MEDIA_ID: ${{ secrets.COIN_FAV_MEDIA_ID }}
           COIN_REGION_RID: ${{ secrets.COIN_REGION_RID }}
+          BILIBILI_COOKIE_2: ${{ secrets.BILIBILI_COOKIE_2 }}
+          FAV_SYNC_PAIRS: ${{ secrets.FAV_SYNC_PAIRS }}
+          FAV_SYNC_FORCE_ALL: ${{ secrets.FAV_SYNC_FORCE_ALL }}
           
         run: python main.py # 修改了执行的入口文件
