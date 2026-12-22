@@ -32,11 +32,14 @@ def execute_coin_task(bili, user_info, config):
     if coins_to_add <= 0:
         return True, "配置为0，跳过"
     
-    coin_balance = user_info.get('money', 0)
+    notes = []
+    coin_balance = int(user_info.get('money', 0) or 0)
     if coin_balance < 1:
-        return True, f"硬币不足({coin_balance})，跳过"
-    
-    coins_to_add = min(coins_to_add, int(coin_balance), 5)
+        return False, f"提醒：硬币用完了（当前 {coin_balance} 枚），请补充硬币"
+    coins_to_add = min(coins_to_add, 5)
+    if coin_balance < coins_to_add:
+        notes.append(f"硬币不足，当前只有 {coin_balance} 枚（今天想投 {coins_to_add} 枚）")
+        coins_to_add = coin_balance
 
     # 本地补丁：按 B 站“今日投币经验”扣掉已投数量，重复运行/本地+云端都跑时不会多投
     today_exp = bili.get_today_coin_exp()
@@ -70,7 +73,10 @@ def execute_coin_task(bili, user_info, config):
                 break
         logger.info(f"收藏夹 {media_id}: 检查 {checked} 个视频，已投过 {already_coined} 个，可用 {len(video_list)} 个。")
         if not video_list:
-            return False, f"收藏夹里的视频都已投过币了（已检查 {checked} 个），请更换收藏夹或投币来源"
+            msg = f"收藏夹里的视频都已投过币了（已检查 {checked} 个），请更换收藏夹或投币来源"
+            if notes:
+                msg += "；" + "；".join(notes)
+            return False, msg
     elif source == 'region':
         rid = str(config.get('COIN_REGION_RID') or '0').strip() or '0'
         video_list = bili.get_ranking_videos(rid)
@@ -110,6 +116,8 @@ def execute_coin_task(bili, user_info, config):
             if "硬币不足" in msg:
                 break
 
+    if notes:
+        return True, f"尝试投币，最终成功 {added_coins} 枚；" + "；".join(notes)
     return True, f"尝试投币，最终成功 {added_coins} 枚"
 
 def run_all_tasks_for_account(bili, config):
@@ -216,12 +224,20 @@ def main():
         if account_failed:
             any_failed = True
 
-    # 收藏夹视频都投过币等提醒：日志 + GitHub Actions 警告 + 推送标题
+    # 收藏夹视频都投过币 / 硬币不足 / 硬币用完了 等提醒：日志 + GitHub Actions 警告 + 推送
     reminders = []
     for res in all_results:
         for _task_name, (_success, _msg) in (res.get('tasks') or {}).items():
-            if _msg and '都投过币' in _msg and _msg not in reminders:
+            if _msg and any(k in _msg for k in ('都投过币', '硬币用完了', '硬币不足')) and _msg not in reminders:
                 reminders.append(_msg)
+        _info = res.get('user_info') or {}
+        try:
+            if int(_info.get('money')) == 0:
+                _note = f"[账号{res.get('account_index')}] 提醒：硬币用完了（余额 0 枚），请补充硬币"
+                if _note not in reminders:
+                    reminders.append(_note)
+        except (TypeError, ValueError):
+            pass
     for _r in reminders:
         logger.warning("提醒: " + _r)
         print("::warning title=B站投币提醒::" + _r)
@@ -230,8 +246,10 @@ def main():
         logger.info('准备发送推送通知...')
         title = "Bilibili 任务通知"
         if reminders:
-            title = "B站提醒：" + reminders[0][:40]
+            title = "B站提醒：" + " / ".join(reminders)[:60]
         content = format_push_message(all_results)
+        if reminders:
+            content = "> **⚠️ 提醒**\n> " + "\n> ".join(reminders) + "\n\n" + content
         send_to_pushplus(config["PUSH_PLUS_TOKEN"], title, content)
     else:
         logger.info('未配置 PUSH_PLUS_TOKEN，跳过推送。')
