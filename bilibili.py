@@ -97,6 +97,25 @@ class BilibiliTask:
             logger.error(f"请求收藏夹视频异常: {e}")
             return []
 
+    def get_fav_ids(self, media_id):
+        """一次请求获取收藏夹全部视频（含 aid 与 bvid）。"""
+        url = f'https://api.bilibili.com/x/v3/fav/resource/ids?media_id={media_id}'
+        try:
+            res = requests.get(url, headers=self.headers)
+            res.raise_for_status()
+            data = res.json()
+            if data.get('code') == 0:
+                out = []
+                for x in data.get('data') or []:
+                    if x.get('bvid'):
+                        out.append({'bvid': x.get('bvid'), 'id': x.get('id')})
+                return out
+            logger.warning(f"请求收藏夹ID列表失败: code={data.get('code')} message={data.get('message')}")
+            return []
+        except Exception as e:
+            logger.error(f"请求收藏夹ID列表异常: {e}")
+            return []
+
     def get_fav_items(self, media_id, ps=20, max_pages=60):
         """读取收藏夹全部视频（含 aid），返回 [{bvid, id, title}, ...]。"""
         items = []
