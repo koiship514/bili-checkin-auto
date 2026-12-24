@@ -208,6 +208,10 @@ def sync_favorites(config):
         set_b = {it['bvid'] for it in items_b}
         to_b = [it for it in items_a if it['bvid'] not in set_b]
         to_a = [it for it in items_b if it['bvid'] not in set_a]
+        # get_fav_ids 返回“最近收藏在前”，补收藏时反转成“最久→最新”依次添加，
+        # 这样目标收藏夹里的先后顺序才和源收藏夹一致（最新收藏的最后加，排在最上面）
+        to_b.reverse()
+        to_a.reverse()
         if not to_a and not to_b:
             pairs_ok += 1
             continue
