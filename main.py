@@ -192,11 +192,15 @@ def sync_favorites(config):
 
     notes = []
     total_adds = 0
+    pairs_ok = 0
     for id_a, id_b, title in pairs:
-        items_a = a.get_fav_items(id_a, ps=15, max_pages=1)
-        time.sleep(0.6)
-        items_b = b.get_fav_items(id_b, ps=15, max_pages=1)
-        time.sleep(0.6)
+        items_a = a.get_fav_ids(id_a)
+        time.sleep(0.4)
+        items_b = b.get_fav_ids(id_b)
+        time.sleep(0.4)
+        if not items_a and not items_b:
+            pairs_ok += 1
+            continue
         if not items_a or not items_b:
             logger.warning(f"[收藏夹同步] {title}: 读取失败或为空（可能被风控），下次再试")
             continue
@@ -205,7 +209,7 @@ def sync_favorites(config):
         to_b = [it for it in items_a if it['bvid'] not in set_b]
         to_a = [it for it in items_b if it['bvid'] not in set_a]
         if not to_a and not to_b:
-            logger.info(f"[收藏夹同步] {title}: 前15个一致")
+            pairs_ok += 1
             continue
         n_ab = 0
         n_ba = 0
@@ -214,9 +218,11 @@ def sync_favorites(config):
             if total_adds >= max_adds:
                 break
             ok, msg = b.add_fav(it.get('id'), id_b)
-            if ok or '已经收藏' in str(msg) or '已收藏' in str(msg):
+            if ok:
                 n_ab += 1
                 total_adds += 1
+            elif '已经收藏' in str(msg) or '已收藏' in str(msg):
+                pass
             else:
                 logger.warning(f"[收藏夹同步] {title}: 小号→大号 添加 {it.get('bvid')} 失败: {msg}")
                 if 'banned' in str(msg).lower() or '拦截' in str(msg) or '412' in str(msg):
@@ -228,16 +234,18 @@ def sync_favorites(config):
                 if total_adds >= max_adds:
                     break
                 ok, msg = a.add_fav(it.get('id'), id_a)
-                if ok or '已经收藏' in str(msg) or '已收藏' in str(msg):
+                if ok:
                     n_ba += 1
                     total_adds += 1
+                elif '已经收藏' in str(msg) or '已收藏' in str(msg):
+                    pass
                 else:
                     logger.warning(f"[收藏夹同步] {title}: 大号→小号 添加 {it.get('bvid')} 失败: {msg}")
                     if 'banned' in str(msg).lower() or '拦截' in str(msg) or '412' in str(msg):
                         banned = True
                         break
                 time.sleep(add_delay)
-        line = f"[收藏夹同步] {title}: 小号→大号 {n_ab}/{len(to_b)} 个，大号→小号 {n_ba}/{len(to_a)} 个"
+        line = f"[收藏夹同步] {title}: 全量比对后 小号→大号 {n_ab}/{len(to_b)} 个，大号→小号 {n_ba}/{len(to_a)} 个"
         logger.info(line)
         if n_ab or n_ba:
             notes.append(line)
@@ -248,6 +256,7 @@ def sync_favorites(config):
         if total_adds >= max_adds:
             logger.info(f"[收藏夹同步] 本次已添加 {total_adds} 个，达到单次上限，剩余留到下次")
             break
+    logger.info(f"[收藏夹同步] 全量检查完成：{pairs_ok}/{len(pairs)} 对内容完全一致，本次添加 {total_adds} 个")
     return notes
 
 
